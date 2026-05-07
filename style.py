@@ -56,7 +56,7 @@ def apply_styles():
             padding: 0 12px !important;
             background-color: #FFFFFF !important;
             border-radius: 12px !important;
-            border: 1px solid #E2E8F0 !important;
+            border: 1px solid #FFFFFF !important;
             color: #1A202C !important;
         }
 
@@ -65,21 +65,18 @@ def apply_styles():
             line-height: 1.5 !important;
         }
 
-        /* Date + input fields */
-        .stDateInput input, 
-        .stTextInput input {
-            height: 55px !important;
-            border-radius: 12px !important;
-            border: 1px solid #E2E8F0 !important;
-            padding: 0 12px !important;
-            font-size: 15px !important;
-            color: #1A202C !important;
-        }
-
+        /* Input box styling */
         .stTextInput input,
         .stDateInput input {
-            color: #FBFCF8 !important;  
-            -webkit-text-fill-color: #FBFCF8 !important; 
+            height: 55px !important;
+            border-radius: 12px !important;
+            border: 1px solid #FFFFFF !important;
+            padding: 0 12px !important;
+            font-size: 15px !important;
+
+            background-color: #FFFFFF !important;  
+            color: #000000 !important;             
+            -webkit-text-fill-color: #000000 !important;
             opacity: 1 !important;
         }
 

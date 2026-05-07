@@ -1,7 +1,6 @@
 import streamlit as st
 from style import apply_styles
 import mysql.connector
-import datetime
 import random
 
 # ---------------- DB CONNECTION ----------------
@@ -9,9 +8,29 @@ def get_connection():
     return mysql.connector.connect(
         host="localhost",
         user="root",
-        password="pass@bhagya",
+        password="Shamika@7.m",
         database="RailwayDB"
     )
+
+# ---------------- FETCH TRAINS FROM DB ----------------
+def get_trains():
+    conn = get_connection()
+    cursor = conn.cursor(dictionary=True)
+
+    cursor.execute("""
+        SELECT 
+            train_id,
+            train_name AS name,
+            source AS `from`,
+            destination AS `to`,
+            departure_time AS time,
+            800 AS price
+        FROM Trains
+    """)
+
+    trains = cursor.fetchall()
+    conn.close()
+    return trains
 
 # ---------------- UI SETUP ----------------
 st.set_page_config(layout="wide")
@@ -20,11 +39,17 @@ apply_styles()
 if "page" not in st.session_state:
     st.session_state.page = "Search Train"
 
-# ---------------- HEADER ----------------
-st.markdown("<h1>🚆 RailConnect</h1>", unsafe_allow_html=True)
-st.markdown("<p>Connecting Every Journey</p>", unsafe_allow_html=True)
+if "seat" not in st.session_state:
+    st.session_state.seat = None
+
+if "bookings" not in st.session_state:
+    st.session_state.bookings = []
+
+st.title("🚆RailConnect")
+st.write("Connecting Every Journey")
 st.markdown("---")
 
+# ---------------- NAVIGATION ----------------
 col1, col2, col3, col4, col5 = st.columns(5)
 
 with col1:
@@ -49,22 +74,15 @@ with col5:
 
 st.markdown("---")
 
-# ---------------- FETCH TRAINS ----------------
-def get_trains():
-    conn = get_connection()
-    cursor = conn.cursor(dictionary=True)
-    cursor.execute("SELECT * FROM Trains")
-    data = cursor.fetchall()
-    conn.close()
-    return data
+# ---------------- LOAD DATA ----------------
+trains = get_trains()
+stations = sorted(list(set([t["from"] for t in trains] + [t["to"] for t in trains])))
 
-trains_data = get_trains()
-stations = list(set([t["source"] for t in trains_data] + [t["destination"] for t in trains_data]))
-stations.sort()
-
-# ---------------- SEARCH TRAIN ----------------
+# =========================================================
+# 🔍 SEARCH TRAIN
+# =========================================================
 if st.session_state.page == "Search Train":
-    st.header("🔍 Search Train")
+    st.header(" Search Train")
 
     col1, col2 = st.columns(2)
 
@@ -75,29 +93,21 @@ if st.session_state.page == "Search Train":
         destination = st.selectbox("TO", stations)
 
     st.date_input("JOURNEY DATE")
-    st.markdown("---")
 
     if st.button("Search"):
-        conn = get_connection()
-        cursor = conn.cursor(dictionary=True)
-
-        cursor.execute(
-            "SELECT * FROM Trains WHERE source=%s AND destination=%s",
-            (source, destination)
-        )
-
-        results = cursor.fetchall()
-        conn.close()
+        results = [t for t in trains if t["from"] == source and t["to"] == destination]
 
         if results:
             for t in results:
-                st.success(f"🚆 {t['train_name']} | {t['departure_time']}")
+                st.success(f"🚆 {t['name']} | Time: {t['time']}")
         else:
             st.error("No trains found!")
 
-# ---------------- BOOK TICKETS ----------------
+# =========================================================
+# 🎟 BOOK TICKETS
+# =========================================================
 elif st.session_state.page == "Book Tickets":
-    st.header("🎟️ Book Tickets")
+    st.header(" Book Tickets")
 
     name = st.text_input("Enter Name")
 
@@ -107,177 +117,226 @@ elif st.session_state.page == "Book Tickets":
     with col2:
         destination = st.selectbox("To", stations)
 
-    journey_date = st.date_input("Journey Date", datetime.date(2025, 6, 1))
+    journey_date = st.date_input("Journey Date")
 
-    filtered_trains = [
-        t for t in trains_data if t["source"] == source and t["destination"] == destination
-    ]
+    filtered_trains = [t for t in trains if t["from"] == source and t["to"] == destination]
 
     if filtered_trains:
         selected_train = st.selectbox(
             "Available Trains",
             filtered_trains,
-            format_func=lambda t: f"{t['train_id']} - {t['train_name']}"
+            format_func=lambda t: f'{t["name"]} ({t["time"]})'
         )
 
-        st.success("Ticket Price: ₹800")
-        payment = st.selectbox("Payment Mode", ["UPI", "Card", "Net Banking"])
+        amount = selected_train["price"]
+        st.success(f" Ticket Price: ₹{amount}")
+        st.markdown("---")
 
+        train_id = selected_train["train_id"]
+
+        # 🔹 Fetch seat availability
         conn = get_connection()
         cursor = conn.cursor()
 
-        cursor.execute("""
-            SELECT seat_number FROM Seats
-            WHERE train_id = %s AND journey_date = %s AND is_available = TRUE
-        """, (selected_train["train_id"], str(journey_date)))
+        cursor.execute(
+            "SELECT seat_number, is_available FROM Seats WHERE train_id=%s AND journey_date=%s",
+            (train_id, str(journey_date))
+        )
 
-        seats = cursor.fetchall()
-
-        if seats:
-            seat_options = [s[0] for s in seats]
-            selected_seat = st.selectbox("Select Seat", seat_options)
-
-            if st.button("Confirm Booking"):
-                contact = str(random.randint(1000000000, 9999999999))
-                email = f"{name}{random.randint(1,999)}@mail.com"
-
-                cursor.execute(
-                    "INSERT INTO Passengers (name, age, contact, email) VALUES (%s, %s, %s, %s)",
-                    (name, 25, contact, email)
-                )
-                passenger_id = cursor.lastrowid
-
-                cursor.callproc("Book_Ticket", (
-                    passenger_id,
-                    selected_train["train_id"],
-                    selected_seat,
-                    str(journey_date),
-                    800,
-                    payment
-                ))
-
-                conn.commit()
-                st.success("Booking Confirmed ✅")
-        else:
-            st.error("No seats available ❌")
-
+        seat_data = cursor.fetchall()
         conn.close()
 
-# ---------------- MY BOOKINGS ----------------
+        seat_status = {seat: status for seat, status in seat_data}
+
+        st.subheader("Select Seat")
+
+        seats = [1, 2, 3, 4, 5]
+        cols = st.columns(len(seats))
+
+        for i, seat in enumerate(seats):
+            with cols[i]:
+                if st.button(f"{seat}", key=f"seat_{seat}"):
+                    st.session_state.seat = seat
+
+        if st.session_state.seat:
+            st.success(f"Selected Seat: {st.session_state.seat}")
+
+        st.markdown("---")
+
+        payment = st.selectbox("Payment Mode", ["UPI", "Credit Card", "Debit Card", "Net Banking"])
+
+        if st.button("Confirm Booking"):
+            if name and st.session_state.seat:
+
+                conn = get_connection()
+                cursor = conn.cursor()
+
+                # Insert passenger
+                cursor.execute(
+                    "INSERT INTO Passengers (name, age, contact, email) VALUES (%s,%s,%s,%s)",
+                    (name, 25, str(random.randint(1000000000,9999999999)), f"{name}@mail.com")
+                )
+
+                passenger_id = cursor.lastrowid
+
+                try:
+                    cursor.callproc("Book_Ticket", (
+                        passenger_id,
+                        train_id,
+                        st.session_state.seat,
+                        str(journey_date),
+                        amount,
+                        payment
+                    ))
+
+                    conn.commit()
+
+                    st.success(f"""
+ Booking Confirmed!
+
+Name: {name}
+Train: {selected_train["name"]}
+From: {source} → {destination}
+Seat: {st.session_state.seat}
+Date: {journey_date}
+Amount: ₹{amount}
+Payment: {payment}
+""")
+
+                    st.session_state.bookings.append({
+                        "name": name,
+                        "train": selected_train["name"],
+                        "seat": st.session_state.seat,
+                        "train id":train_id
+                    })
+
+                except Exception as e:
+                    st.error(f"Booking Failed: {e}")
+
+                conn.close()
+            else:
+                st.error("Enter name and select seat")
+
+    else:
+        st.warning("No trains available")
+
+# =========================================================
+# 📄 MY BOOKINGS
+# =========================================================
 elif st.session_state.page == "My Bookings":
-    st.header("📖 My Bookings")
+    st.header(" My Bookings")
 
     conn = get_connection()
     cursor = conn.cursor(dictionary=True)
 
     cursor.execute("""
-        SELECT b.booking_id, p.name, t.train_name,
-            t.source, t.destination,
-            b.seat_number, b.journey_date, b.status,
-            c.refund_amount
+        SELECT 
+            b.booking_id,
+            b.train_id,
+            p.name,
+            t.train_name,
+            b.seat_number,
+            b.journey_date,
+            b.status
         FROM Bookings b
         JOIN Passengers p ON b.passenger_id = p.passenger_id
         JOIN Trains t ON b.train_id = t.train_id
-        LEFT JOIN Cancellations c ON b.booking_id = c.booking_id
+        WHERE b.status != 'Cancelled'
         ORDER BY b.booking_id DESC
     """)
 
-    data = cursor.fetchall()
+    bookings = cursor.fetchall()
     conn.close()
 
-    if data:
-        for row in data:
-            col1, col2 = st.columns([4,1])
-
-            with col1:
-                st.markdown(f"""
-                🚆 **{row['train_name']}**  
-                👤 {row['name']}  
-                📍 {row['source']} ➝ {row['destination']}  
-                💺 Seat: {row['seat_number']}  
-                📅 {row['journey_date']}  
-                📌 {row['status']}  
-                🆔 {row['booking_id']}
-                """)
-
-                if row['status'] == "Cancelled":
-                    st.write(f"💰 Refund: ₹{row['refund_amount']}")
-
-            with col2:
-                if row['status'] == "Confirmed":
-                    if st.button("Cancel", key=f"cancel_{row['booking_id']}"):
-                        conn = get_connection()
-                        cursor = conn.cursor()
-
-                        cursor.callproc("Cancel_Ticket", (row['booking_id'], 500))
-                        conn.commit()
-                        conn.close()
-
-                        st.success("Cancelled ✅")
-                        st.rerun()
-
-            st.markdown("---")
+    if bookings:
+        for b in bookings:
+            st.info(f"""
+Booking ID: {b["booking_id"]}
+Train ID: {b["train_id"]}
+Name: {b["name"]}
+Train: {b["train_name"]}
+Seat: {b["seat_number"]}
+Date: {b["journey_date"]}
+Status: {b["status"]}
+""")
     else:
-        st.info("No bookings found")
+        st.warning("No active bookings")
 
-# ---------------- CANCEL PAGE ----------------
+# =========================================================
+# ❌ CANCEL TICKET
+# =========================================================
 elif st.session_state.page == "Cancel Ticket":
-    st.header("❌ Cancel Ticket")
-
-    booking_id = st.number_input("Enter Booking ID", min_value=1)
-
-    if st.button("Cancel Now"):
-        conn = get_connection()
-        cursor = conn.cursor()
-
-        try:
-            cursor.execute("SELECT * FROM Cancellations WHERE booking_id = %s", (booking_id,))
-            existing = cursor.fetchone()
-
-            if existing:
-                st.warning("⚠️ This ticket is already cancelled!")
-            else:
-                cursor.callproc("Cancel_Ticket", (booking_id, 500))
-                conn.commit()
-                st.success("Ticket Cancelled ✅")
-
-        except Exception as e:
-            st.error(f"Error: {e}")
-
-        finally:
-            conn.close()
-
-# ---------------- SEAT MAP ----------------
-elif st.session_state.page == "Seat Map":
-    st.header("🪑 Seat Map")
-
-    train_id = st.number_input("Enter Train ID", min_value=1)
-    journey_date = st.date_input("Journey Date", datetime.date(2025,6,1))
+    st.header(" Cancel Ticket")
 
     conn = get_connection()
     cursor = conn.cursor()
 
-    cursor.execute("""
-        SELECT seat_number, is_available
-        FROM Seats
-        WHERE train_id = %s AND journey_date = %s
-    """, (train_id, str(journey_date)))
+    cursor.execute("SELECT booking_id FROM Bookings WHERE status != 'Cancelled'")
+    ids = [row[0] for row in cursor.fetchall()]
 
-    seats = cursor.fetchall()
+    if ids:
+        booking_id = st.selectbox("Select Booking ID to Cancel", ids)
+
+        if st.button("Cancel Booking"):
+            try:
+                cursor.callproc("Cancel_Ticket", (booking_id, 100))
+                conn.commit()
+                st.success(f"Booking {booking_id} cancelled successfully")
+
+            except Exception as e:
+                st.error(f"Cancellation Failed: {e}")
+    else:
+        st.warning("No active bookings available")
+
     conn.close()
 
-    if seats:
-        for seat in seats:
-            if seat[1]:
-                st.success(f"Seat {seat[0]} → Available")
-            else:
-                st.error(f"Seat {seat[0]} → Booked")
-    else:
-        st.warning("No seats found")
+# =========================================================
+# 🚆 SEAT MAP
+# =========================================================
+elif st.session_state.page == "Seat Map":
+    st.header(" Seat Map")
 
-# ---------------- DB STATUS ----------------
-try:
     conn = get_connection()
-    st.write("✅ Database Connected Successfully")
-except Exception as e:
-    st.write("❌ Connection Error:", e)
+    cursor = conn.cursor(dictionary=True)
+
+    cursor.execute("""
+        SELECT 
+            b.booking_id,
+            b.seat_number,
+            t.train_name,
+            p.name
+        FROM Bookings b
+        JOIN Passengers p ON b.passenger_id = p.passenger_id
+        JOIN Trains t ON b.train_id = t.train_id
+        WHERE b.status != 'Cancelled'
+    """)
+
+    data = cursor.fetchall()
+
+    if data:
+        booking_ids = [d["booking_id"] for d in data]
+        selected_id = st.selectbox("Select Booking ID", booking_ids)
+
+        selected = next(d for d in data if d["booking_id"] == selected_id)
+
+        st.write(f"Passenger: {selected['name']}")
+        st.write(f"Train: {selected['train_name']}")
+        st.write(f"Seat: {selected['seat_number']}")
+
+        st.markdown("---")
+        st.subheader("Train Layout")
+
+        layout = ["Engine", 1, 2, 3, 4, 5, "Luggage"]
+        cols = st.columns(len(layout))
+
+        for i, coach in enumerate(layout):
+            with cols[i]:
+                if coach == selected["seat_number"]:
+                    st.success(f"{coach}")
+                else:
+                    st.info(f"{coach}")
+
+    else:
+        st.warning("No active bookings available")
+
+    conn.close()
